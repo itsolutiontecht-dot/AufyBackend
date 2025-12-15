@@ -20,8 +20,8 @@ export class WebSocketService {
         origin: "*",
         methods: ["GET", "POST"],
       },
-      pingInterval: config.websocket.pingInterval,
-      pingTimeout: config.websocket.pingTimeout,
+      pingInterval: 25000,
+      pingTimeout: 60000,
     })
 
     this.setupMiddleware()
@@ -116,6 +116,78 @@ export class WebSocketService {
         }
       })
 
+      // WebRTC Signaling Events
+      socket.on("call_offer", (data: { 
+        recipientId: string; 
+        offer: any; 
+        callType: "video" | "audio";
+        conversationId?: string;
+      }) => {
+        console.log(`Call offer from ${socket.username} to user ${data.recipientId}`)
+        
+        // Send call offer to recipient
+        this.io.to(`user:${data.recipientId}`).emit("incoming_call", {
+          callerId: socket.userId,
+          callerUsername: socket.username,
+          offer: data.offer,
+          callType: data.callType,
+          conversationId: data.conversationId,
+          timestamp: new Date()
+        })
+      })
+
+      socket.on("call_answer", (data: { 
+        callerId: string; 
+        answer: any;
+        accepted: boolean;
+      }) => {
+        console.log(`Call ${data.accepted ? 'accepted' : 'rejected'} by ${socket.username}`)
+        
+        // Send answer back to caller
+        this.io.to(`user:${data.callerId}`).emit("call_answered", {
+          recipientId: socket.userId,
+          recipientUsername: socket.username,
+          answer: data.answer,
+          accepted: data.accepted,
+          timestamp: new Date()
+        })
+      })
+
+      socket.on("ice_candidate", (data: { 
+        recipientId: string; 
+        candidate: any;
+      }) => {
+        // Forward ICE candidate to recipient
+        this.io.to(`user:${data.recipientId}`).emit("ice_candidate", {
+          senderId: socket.userId,
+          candidate: data.candidate
+        })
+      })
+
+      socket.on("call_end", (data: { 
+        recipientId: string;
+        reason?: string;
+      }) => {
+        console.log(`Call ended by ${socket.username}`)
+        
+        // Notify other participant that call ended
+        this.io.to(`user:${data.recipientId}`).emit("call_ended", {
+          endedBy: socket.userId,
+          endedByUsername: socket.username,
+          reason: data.reason || "ended",
+          timestamp: new Date()
+        })
+      })
+
+      socket.on("call_busy", (data: { callerId: string }) => {
+        // Notify caller that recipient is busy
+        this.io.to(`user:${data.callerId}`).emit("call_busy", {
+          recipientId: socket.userId,
+          recipientUsername: socket.username,
+          timestamp: new Date()
+        })
+      })
+
       // Handle disconnection
       socket.on("disconnect", () => {
         console.log(`User ${socket.username} disconnected`)
@@ -140,28 +212,10 @@ export class WebSocketService {
   }
 
   private setupRedisSubscription() {
-    // Subscribe to Redis channels for cross-server communication
-    redisSub.subscribe("chat_message", "notification", "user_status")
-
-    redisSub.on("message", (channel: string, message: string) => {
-      try {
-        const data = JSON.parse(message)
-
-        switch (channel) {
-          case "chat_message":
-            this.handleChatMessage(data)
-            break
-          case "notification":
-            this.handleNotification(data)
-            break
-          case "user_status":
-            this.handleUserStatusUpdate(data)
-            break
-        }
-      } catch (error) {
-        console.error("Error processing Redis message:", error)
-      }
-    })
+    // Note: Upstash Redis doesn't support pub/sub in the same way as regular Redis
+    // For cross-server communication, you would need to implement polling or use a different approach
+    // This is a placeholder for future implementation
+    console.log("Redis subscription setup - placeholder for Upstash Redis implementation")
   }
 
   private handleChatMessage(data: any) {
@@ -181,13 +235,42 @@ export class WebSocketService {
 
   // Public methods for sending messages
   public sendMessageToConversation(conversationId: string, message: any) {
-    // Publish to Redis for cross-server support
-    redisPub.publish("chat_message", JSON.stringify({ ...message, conversationId }))
+    // Direct emit for single-server setup
+    this.io.to(`conversation:${conversationId}`).emit("new_message", message)
   }
 
   public sendNotificationToUser(userId: string, notification: any) {
-    // Publish to Redis for cross-server support
-    redisPub.publish("notification", JSON.stringify({ ...notification, userId }))
+    // Direct emit for single-server setup
+    this.io.to(`user:${userId}`).emit("notification", notification)
+  }
+
+  // WebRTC Call Management Methods
+  public initiateCall(callerId: string, recipientId: string, callType: "video" | "audio", offer: any) {
+    this.io.to(`user:${recipientId}`).emit("incoming_call", {
+      callerId,
+      offer,
+      callType,
+      timestamp: new Date()
+    })
+  }
+
+  public endCall(callerId: string, recipientId: string, reason?: string) {
+    // Notify both participants
+    const callEndData = {
+      endedBy: callerId,
+      reason: reason || "ended",
+      timestamp: new Date()
+    }
+    
+    this.io.to(`user:${callerId}`).emit("call_ended", callEndData)
+    this.io.to(`user:${recipientId}`).emit("call_ended", callEndData)
+  }
+
+  public forwardIceCandidate(senderId: string, recipientId: string, candidate: any) {
+    this.io.to(`user:${recipientId}`).emit("ice_candidate", {
+      senderId,
+      candidate
+    })
   }
 
   private broadcastUserStatus(userId: string, status: string) {
@@ -197,8 +280,8 @@ export class WebSocketService {
       timestamp: new Date(),
     }
 
-    // Publish to Redis for cross-server support
-    redisPub.publish("user_status", JSON.stringify(statusData))
+    // Direct emit for single-server setup
+    this.io.emit("user_status_update", statusData)
   }
 
   public isUserOnline(userId: string): boolean {

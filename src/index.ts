@@ -37,13 +37,20 @@ import secretCrushRoutes from './routes/secret-crush'
 import premiumRoutes from './routes/premium'
 import demoRoutes from './routes/demo'
 import aiRoutes from './routes/ai'
+import callsRoutes from './routes/calls'
 import { initializeFirebase } from './services/firebase-messaging'
+import { createServer } from 'http'
+import { initializeWebSocket } from './lib/websocket'
 
 const app = express()
+const server = createServer(app)
 const PORT = parseInt(process.env.PORT || '8000')
 
 // Initialize Firebase for push notifications
 initializeFirebase()
+
+// Initialize WebSocket service for real-time communication
+initializeWebSocket(server)
 
 // Connect to MongoDB at startup
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/socialmedia'
@@ -146,6 +153,7 @@ app.use('/api/secret-crush', secretCrushRoutes)
 app.use('/api/premium', premiumRoutes)
 app.use('/api/demo', demoRoutes)
 app.use('/api/ai', aiRoutes)
+app.use('/api/calls', callsRoutes)
 
 // Error handling
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
@@ -156,7 +164,7 @@ app.use((err: any, _req: express.Request, res: express.Response, _next: express.
 })
 
 // Start server
-app.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, '0.0.0.0', () => {
   console.log(`🚀 Anufy API Server running on port ${PORT}`)
   console.log(`📍 Health check: http://localhost:${PORT}/health`)
   console.log(`📍 Network access: http://10.55.239.5:${PORT}/health`)
@@ -174,6 +182,7 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log(`📍 Search routes: http://localhost:${PORT}/api/search/*`)
   console.log(`📍 Analytics routes: http://localhost:${PORT}/api/analytics/*`)
   console.log(`📍 Bookmarks routes: http://localhost:${PORT}/api/bookmarks/*`)
+  console.log(`📍 Calls routes: http://localhost:${PORT}/api/calls/*`)
 
   // Keep service awake on Render free tier (prevents sleeping after 15 min)
   if (process.env.NODE_ENV === 'production') {
